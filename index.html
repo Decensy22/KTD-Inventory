@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared inventory</title>
+<style>
+:root{color-scheme:light dark}
+body{font:17px/1.4 system-ui,sans-serif;max-width:32rem;margin:auto;padding:1rem}
+input,select,button{font:inherit;padding:.6rem;border-radius:6px;border:1px solid #888}
+input,select{width:100%;box-sizing:border-box;margin:.25rem 0}
+li{display:flex;align-items:center;gap:.5rem;padding:.6rem 0;border-bottom:1px solid #8884}
+li span{flex:1}ul{list-style:none;padding:0}button{min-width:3rem}
+</style></head><body>
+<h1>Shared inventory</h1>
+<div id="login"><input id="email" type="email" placeholder="Email"><input id="pass" type="password" placeholder="Password"><button id="in">Sign in</button></div>
+<div id="app" hidden>
+<select id="inv"></select><ul id="list"></ul>
+<input id="name" placeholder="New item name"><button id="add">Add item</button>
+<h2>Recent changes</h2><ul id="log"></ul>
+<button id="out">Sign out</button>
+</div>
+<p id="msg" role="alert"></p>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Fill these two in (Supabase > Project Settings > API). Use the public "anon" / "publishable" key only.
+const db = supabase.createClient('https://aeqybmskimrwvznrdnee.supabase.co', 'sb_publishable_F0aSiXWFvDNdJ1sFwFzdGA_1mffcBNN');
+const $ = id => document.getElementById(id);
+const ok = r => { $('msg').textContent = r.error ? r.error.message : ''; return r.data || []; };
+function row(text) { const li = document.createElement('li'), s = document.createElement('span'); s.textContent = text; li.append(s); return li; }
+async function start() {
+  const { data } = await db.auth.getSession();
+  $('login').hidden = !!data.session; $('app').hidden = !data.session;
+  if (!data.session) return;
+  const invs = ok(await db.from('inventories').select().order('name'));
+  $('inv').replaceChildren(...invs.map(i => new Option(i.name, i.id)));
+  load();
+}
+async function load() {
+  const id = $('inv').value; if (!id) return;
+  const items = ok(await db.from('items').select().eq('inventory_id', id).order('name'));
+  const log = ok(await db.from('movements').select('change,who,at,items!inner(name,inventory_id)').eq('items.inventory_id', id).order('at', { ascending: false }).limit(20));
+  if (id !== $('inv').value) return;
+  $('list').replaceChildren(...items.map(it => {
+    const li = row(`${it.name}: ${it.qty}`);
+    for (const [label, sign] of [['Take', -1], ['Return', 1]]) {
+      const b = document.createElement('button'); b.textContent = label;
+      b.onclick = async () => {
+        const n = parseInt(prompt(`${label} how many ${it.name}?`, '1'), 10);
+        if (!(n > 0)) return;
+        const r = await db.from('movements').insert({ item_id: it.id, change: sign * n });
+        await load(); ok(r);
+        if (r.error?.code === '23514') $('msg').textContent = 'Not enough in stock.';
+      };
+      li.append(b);
+    }
+    return li;
+  }));
+  $('log').replaceChildren(...log.map(m => row(`${new Date(m.at).toLocaleDateString()} ${m.who}: ${m.change > 0 ? '+' : ''}${m.change} ${m.items.name}`)));
+}
+$('in').onclick = async () => { const r = await db.auth.signInWithPassword({ email: $('email').value, password: $('pass').value }); ok(r); if (!r.error) start(); };
+$('out').onclick = async () => { await db.auth.signOut(); location.reload(); };
+$('inv').onchange = load;
+$('add').onclick = async () => {
+  const name = $('name').value.trim(); if (!name) return;
+  const r = await db.from('items').insert({ name, inventory_id: $('inv').value });
+  if (!r.error) $('name').value = '';
+  await load(); ok(r);
+};
+start();
+</script></body></html>
