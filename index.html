@@ -1,68 +1,395 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Shared inventory</title>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventory</title>
+<meta name="description" content="Count stock, add items and record what comes in and goes out.">
 <style>
-:root{color-scheme:light dark}
-body{font:17px/1.4 system-ui,sans-serif;max-width:32rem;margin:auto;padding:1rem}
-input,select,button{font:inherit;padding:.6rem;border-radius:6px;border:1px solid #888}
-input,select{width:100%;box-sizing:border-box;margin:.25rem 0}
-li{display:flex;align-items:center;gap:.5rem;padding:.6rem 0;border-bottom:1px solid #8884}
-li span{flex:1}ul{list-style:none;padding:0}button{min-width:3rem}
-</style></head><body>
-<h1>Shared inventory</h1>
-<div id="login"><input id="email" type="email" placeholder="Email"><input id="pass" type="password" placeholder="Password"><button id="in">Sign in</button></div>
+:root {
+  --page: #2caab0;
+  --sheet: #edf4ed;
+  --rule: #4907d1;
+  --ink: #173227;
+  --soft: #4907d1;
+  --out: #4907d1;
+  --display: "Merriweather", "Merriweather", sans-serif;
+  --body: "Merriweather", "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100dvh; background: var(--page); color: var(--ink);
+  font: 400 1rem/1.5 var(--body); accent-color: var(--ink);
+}
+h1, h2, p { margin: 0; }
+h1 { font: 700 clamp(2.75rem, 6vw, 4.5rem)/.92 var(--display); letter-spacing: -.01em; overflow-wrap: anywhere; text-wrap: balance; }
+h2 { font: 600 1.5rem/1.1 var(--display); }
+button, input, select { font: inherit; color: inherit; border-radius: 2px; }
+input, select {
+  width: 100%; min-height: 44px; padding: .5rem .75rem; background: var(--sheet); border: 1px solid var(--soft);
+}
+input::placeholder { color: var(--soft); }
+button {
+  min-height: 44px; padding: .5rem 1.1rem; border: 1px solid var(--ink); background: transparent;
+  font-weight: 600; cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s, transform .1s;
+}
+button:hover:not(:disabled) { background: var(--ink); color: var(--sheet); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: .5; cursor: progress; }
+button.solid { background: var(--ink); color: var(--sheet); }
+button.solid:hover:not(:disabled) { background: #285341; }
+button.out { color: var(--out); border-color: var(--out); }
+button.out:hover:not(:disabled) { background: var(--out); color: #fff; }
+button.plain { border-color: transparent; padding-inline: 0; text-decoration: underline; text-underline-offset: .2em; }
+button.plain:hover:not(:disabled) { background: transparent; color: var(--soft); }
+:focus-visible { outline: 3px solid #2f7f5c; outline-offset: 2px; }
+label { display: block; font-weight: 500; }
+label > input, label > select { margin-top: .3rem; font-weight: 400; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.error { color: var(--out); font-weight: 500; }
+.stack { display: grid; gap: 1rem; }
+
+#signin { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+#signin .panel { padding: clamp(1.5rem, 5vw, 4rem); display: grid; align-content: center; gap: 2rem; }
+#signin form { max-width: 22rem; }
+
+
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .5rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--rule); }
+.bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--soft); }
+.layout { display: grid; grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); gap: clamp(2rem, 5vw, 5rem); padding: clamp(1.5rem, 4vw, 3rem); max-width: 90rem; }
+.side { display: grid; gap: 2rem; align-content: start; }
+.main { display: grid; gap: 3rem; align-content: start; min-width: 0; }
+.head { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1rem; }
+.head label { width: min(16rem, 60%); }
+.sheet { list-style: none; margin: 0; padding: 0; background: var(--sheet); border-top: 3px solid var(--ink); }
+.item { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: .5rem 1.25rem; align-items: center; padding: .75rem 1rem; border-bottom: 1px solid var(--rule); }
+.item .name { font-weight: 500; font-size: 1.0625rem; overflow-wrap: anywhere; }
+.item .qty { font: 700 2.25rem/1 var(--display); font-variant-numeric: tabular-nums; text-align: right; }
+.item .qty.zero { color: var(--out); }
+.item form { display: flex; gap: .5rem; }
+.item input { width: 5rem; text-align: right; }
+.item .error { grid-column: 1 / -1; }
+.note { padding: 1.5rem 1rem; color: var(--soft); border-bottom: 1px solid var(--rule); }
+.skeleton { height: 69px; border-bottom: 1px solid var(--rule); background: linear-gradient(var(--rule), var(--rule)) 1rem 50% / 38% 14px no-repeat; animation: wait 1.2s ease-in-out infinite alternate; }
+@keyframes wait { to { opacity: .45; } }
+.log { list-style: none; margin: 1rem 0 0; padding: 0; border-top: 1px solid var(--ink); }
+.log li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 1rem; padding: .6rem 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.log b { font: 700 1.375rem/1 var(--display); font-variant-numeric: tabular-nums; text-align: right; }
+.log b.neg { color: var(--out); }
+.log small, .log time { color: var(--soft); font-size: .875rem; overflow-wrap: anywhere; }
+.log small { display: block; }
+
+@media (max-width: 860px) {
+  #signin { grid-template-columns: minmax(0, 1fr); grid-template-rows: 96px 1fr; }
+  #signin .ledger { order: -1; border-left: 0; border-bottom: 6px solid var(--out); }
+  #signin .panel { align-content: start; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  .item { grid-template-columns: minmax(0, 1fr) auto; }
+  .item form { grid-column: 1 / -1; }
+  .item input { flex: 1; width: auto; min-width: 0; }
+  .log li { grid-template-columns: 3.5rem minmax(0, 1fr); }
+  .log time { grid-column: 2; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<main id="signin" hidden>
+  <div class="panel">
+    <h1>Inventory</h1>
+    <form id="signin-form" class="stack">
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert" hidden></p>
+      <button class="solid">Sign in</button>
+    </form>
+  </div>
+  <div class="ledger" aria-hidden="true"></div>
+</main>
+
 <div id="app" hidden>
-<select id="inv"></select><ul id="list"></ul>
-<input id="name" placeholder="New item name"><button id="add">Add item</button>
-<h2>Recent changes</h2><ul id="log"></ul>
-<button id="out">Sign out</button>
+  <header class="bar">
+    <span id="who"></span>
+    <button id="signout" class="plain" type="button">Sign out</button>
+  </header>
+  <main class="layout">
+    <section class="side">
+      <h1 id="title">Inventory</h1>
+      <label id="picker" hidden>Inventory <select id="inventory"></select></label>
+      <form id="add-form" class="stack" hidden>
+        <h2>Add an item</h2>
+        <label>Name <input name="name" maxlength="200" autocomplete="off" required></label>
+        <label>Starting quantity <input name="qty" type="number" inputmode="numeric" min="0" max="2147483647" step="1" value="0" required></label>
+        <p class="error" role="alert" hidden></p>
+        <button class="solid">Add item</button>
+      </form>
+    </section>
+    <div class="main">
+      <div id="problem" class="stack" role="alert" hidden>
+        <p class="error"></p>
+        <div><button id="retry" type="button">Try again</button></div>
+      </div>
+      <section id="stock">
+        <div class="head">
+          <h2>Stock</h2>
+          <label><span class="sr">Find an item</span><input id="search" type="search" placeholder="Find an item"></label>
+        </div>
+        <ul id="items" class="sheet"></ul>
+      </section>
+      <section id="history" hidden>
+        <h2>Latest movements</h2>
+        <ul id="log" class="log"></ul>
+      </section>
+    </div>
+  </main>
 </div>
-<p id="msg" role="alert"></p>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<p id="status" class="sr" role="status"></p>
+<noscript>This page needs JavaScript to connect to the database.</noscript>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"
+  integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
 <script>
-// Fill these two in (Supabase > Project Settings > API). Use the public "anon" / "publishable" key only.
-const db = supabase.createClient('https://aeqybmskimrwvznrdnee.supabase.co', 'sb_publishable_F0aSiXWFvDNdJ1sFwFzdGA_1mffcBNN');
-const $ = id => document.getElementById(id);
-const ok = r => { $('msg').textContent = r.error ? r.error.message : ''; return r.data || []; };
-function row(text) { const li = document.createElement('li'), s = document.createElement('span'); s.textContent = text; li.append(s); return li; }
-async function start() {
-  const { data } = await db.auth.getSession();
-  $('login').hidden = !!data.session; $('app').hidden = !data.session;
-  if (!data.session) return;
-  const invs = ok(await db.from('inventories').select().order('name'));
-  $('inv').replaceChildren(...invs.map(i => new Option(i.name, i.id)));
-  load();
-}
-async function load() {
-  const id = $('inv').value; if (!id) return;
-  const items = ok(await db.from('items').select().eq('inventory_id', id).order('name'));
-  const log = ok(await db.from('movements').select('change,who,at,items!inner(name,inventory_id)').eq('items.inventory_id', id).order('at', { ascending: false }).limit(20));
-  if (id !== $('inv').value) return;
-  $('list').replaceChildren(...items.map(it => {
-    const li = row(`${it.name}: ${it.qty}`);
-    for (const [label, sign] of [['Take', -1], ['Return', 1]]) {
-      const b = document.createElement('button'); b.textContent = label;
-      b.onclick = async () => {
-        const n = parseInt(prompt(`${label} how many ${it.name}?`, '1'), 10);
-        if (!(n > 0)) return;
-        const r = await db.from('movements').insert({ item_id: it.id, change: sign * n });
-        await load(); ok(r);
-        if (r.error?.code === '23514') $('msg').textContent = 'Not enough in stock.';
-      };
-      li.append(b);
-    }
-    return li;
-  }));
-  $('log').replaceChildren(...log.map(m => row(`${new Date(m.at).toLocaleDateString()} ${m.who}: ${m.change > 0 ? '+' : ''}${m.change} ${m.items.name}`)));
-}
-$('in').onclick = async () => { const r = await db.auth.signInWithPassword({ email: $('email').value, password: $('pass').value }); ok(r); if (!r.error) start(); };
-$('out').onclick = async () => { await db.auth.signOut(); location.reload(); };
-$('inv').onchange = load;
-$('add').onclick = async () => {
-  const name = $('name').value.trim(); if (!name) return;
-  const r = await db.from('items').insert({ name, inventory_id: $('inv').value });
-  if (!r.error) $('name').value = '';
-  await load(); ok(r);
+// The publishable key is meant for browsers. Row level security in Supabase decides
+// what each signed-in member can read and add. Never put a secret or service_role key here.
+const SUPABASE_URL = "https://aeqybmskimrwvznrdnee.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_F0aSiXWFvDNdJ1sFwFzdGA_1mffcBNN";
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
 };
-start();
-</script></body></html>
+const setError = (node, text) => { node.textContent = text || ""; node.hidden = !text; };
+const count = new Intl.NumberFormat();
+const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const PAGE = 1000;
+
+let db, userId, inventoryId, items = [];
+let loadId = 0; // Ignores replies that arrive after switching inventory or user.
+const rows = new Map();
+
+function explain(error) {
+  if (error.code === "23514") return "There isn't enough stock for that.";
+  if (error.code === "22003") return "That number is too large.";
+  if (error.code === "42501") return "Your account doesn't have permission to do that.";
+  if (/fetch|network/i.test(error.message || "")) return "Couldn't reach the database. Check your connection and try again.";
+  return error.message || "Something went wrong. Try again.";
+}
+
+async function run(query) {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+}
+
+async function fetchItems(id) {
+  const all = [];
+  for (;;) {
+    const page = await run(db.from("items").select("id,name,qty").eq("inventory_id", id)
+      .order("id").range(all.length, all.length + PAGE - 1));
+    all.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return all.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const fetchLog = (id) => run(db.from("movements")
+  .select("id,change,who,at,items!inner(name,inventory_id)")
+  .eq("items.inventory_id", id).order("at", { ascending: false }).limit(20));
+
+function itemRow(id) {
+  const name = el("span", { className: "name" });
+  const qty = el("span", { className: "qty" });
+  const amount = el("input", { type: "number", inputMode: "numeric", min: 1, max: 2147483647, step: 1, value: 1, required: true });
+  const stockIn = el("button", { textContent: "In", value: "1" });
+  const stockOut = el("button", { textContent: "Out", value: "-1", className: "out" });
+  const error = el("p", { className: "error", hidden: true });
+  error.setAttribute("role", "alert");
+  const form = el("form", {}, amount, stockIn, stockOut);
+  const node = el("li", { className: "item" }, name, qty, form, error);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const change = amount.valueAsNumber * Number(event.submitter?.value || 1);
+    const label = name.textContent;
+    stockIn.disabled = stockOut.disabled = true;
+    setError(error);
+    try {
+      await run(db.from("movements").insert({ item_id: id, change }));
+      amount.value = 1;
+      $("status").textContent = `${label}: ${change > 0 ? "added" : "removed"} ${count.format(Math.abs(change))}`;
+      await refresh();
+    } catch (err) {
+      setError(error, explain(err));
+    } finally {
+      stockIn.disabled = stockOut.disabled = false;
+    }
+  });
+
+  return { node, update(item) {
+    name.textContent = item.name;
+    qty.textContent = count.format(item.qty);
+    qty.classList.toggle("zero", item.qty === 0);
+    amount.setAttribute("aria-label", `Amount for ${item.name}`);
+    stockIn.setAttribute("aria-label", `In: add stock to ${item.name}`);
+    stockOut.setAttribute("aria-label", `Out: remove stock from ${item.name}`);
+  } };
+}
+
+function renderItems() {
+  const term = $("search").value.trim().toLocaleLowerCase();
+  const shown = items.filter((item) => item.name.toLocaleLowerCase().includes(term));
+  const nodes = shown.map((item) => {
+    if (!rows.has(item.id)) rows.set(item.id, itemRow(item.id));
+    const row = rows.get(item.id);
+    row.update(item);
+    return row.node;
+  });
+  if (!nodes.length) {
+    nodes.push(el("li", { className: "note", textContent: items.length
+      ? "No items match that search." : "Nothing in stock yet. Add your first item with the form." }));
+  }
+  const list = $("items");
+  // Leave rows in place when the order is unchanged, so typing and focus survive a refresh.
+  if (nodes.length !== list.children.length || nodes.some((node, i) => node !== list.children[i])) list.replaceChildren(...nodes);
+}
+
+function renderLog(entries) {
+  $("history").hidden = !entries.length;
+  $("log").replaceChildren(...entries.map((entry) => el("li", {},
+    el("b", { className: entry.change < 0 ? "neg" : "", textContent: (entry.change > 0 ? "+" : "") + count.format(entry.change) }),
+    el("span", {}, entry.items.name, el("small", { textContent: entry.who || "" })),
+    el("time", { dateTime: entry.at, textContent: when.format(new Date(entry.at)) }))));
+}
+
+function showProblem(text) {
+  setError($("problem").firstElementChild, text);
+  $("problem").hidden = !text;
+}
+
+async function refresh() {
+  const id = inventoryId, current = ++loadId;
+  if (!id) return;
+  try {
+    const [nextItems, log] = await Promise.all([fetchItems(id), fetchLog(id)]);
+    if (current !== loadId) return;
+    items = nextItems;
+    showProblem();
+    renderItems();
+    renderLog(log);
+  } catch (err) {
+    if (current !== loadId) return;
+    $("items").querySelectorAll(".skeleton").forEach((node) => node.remove());
+    showProblem(explain(err));
+  }
+}
+
+function openInventory(id, name) {
+  inventoryId = id;
+  items = [];
+  rows.clear();
+  $("title").textContent = name;
+  $("search").value = "";
+  $("history").hidden = true;
+  $("items").replaceChildren(...Array.from({ length: 4 }, () => el("li", { className: "skeleton" })));
+  return refresh();
+}
+
+async function loadInventories() {
+  const current = ++loadId;
+  showProblem();
+  try {
+    const list = await run(db.from("inventories").select("id,name").order("name"));
+    if (current !== loadId) return;
+    $("add-form").hidden = $("stock").hidden = !list.length;
+    $("picker").hidden = list.length < 2;
+    if (!list.length) return showProblem("This account isn't a member of any inventory yet. Ask the owner to add your email.");
+    $("inventory").replaceChildren(...list.map((inv) => el("option", { value: inv.id, textContent: inv.name })));
+    $("inventory").onchange = (event) => {
+      const next = list.find((inv) => String(inv.id) === event.target.value);
+      openInventory(next.id, next.name);
+    };
+    await openInventory(list[0].id, list[0].name);
+  } catch (err) {
+    if (current === loadId) showProblem(explain(err));
+  }
+}
+
+function showSession(session) {
+  const nextId = session?.user.id || null;
+  if (nextId === userId) return;
+  userId = nextId;
+  loadId++;
+  inventoryId = null;
+  items = [];
+  rows.clear();
+  $("items").replaceChildren();
+  $("log").replaceChildren();
+  $("title").textContent = "Inventory";
+  $("add-form").reset();
+  $("add-form").hidden = $("stock").hidden = $("history").hidden = $("picker").hidden = true;
+  $("signin").hidden = !!session;
+  $("app").hidden = !session;
+  $("who").textContent = session?.user.email || "";
+  if (session) loadInventories();
+}
+
+$("signin-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector("button"), error = form.querySelector(".error");
+  if (!db) return;
+  button.disabled = true;
+  setError(error);
+  try {
+    const { error: failed } = await db.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value });
+    if (failed) throw failed;
+    form.reset();
+  } catch (err) {
+    setError(error, err.code === "invalid_credentials" ? "That email and password don't match an account." : explain(err));
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("add-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector("button"), error = form.querySelector(".error");
+  const name = form.elements.name.value.trim();
+  if (!name) return setError(error, "Give the item a name.");
+  button.disabled = true;
+  setError(error);
+  try {
+    await run(db.from("items").insert({ inventory_id: inventoryId, name, qty: form.elements.qty.valueAsNumber }));
+    form.reset();
+    $("search").value = "";
+    $("status").textContent = `${name} added`;
+    form.elements.name.focus();
+    await refresh();
+  } catch (err) {
+    setError(error, explain(err));
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("search").addEventListener("input", renderItems);
+$("retry").addEventListener("click", () => inventoryId ? refresh() : loadInventories());
+$("signout").addEventListener("click", () => db.auth.signOut({ scope: "local" }));
+document.addEventListener("visibilitychange", () => { if (!document.hidden && userId) refresh(); });
+
+if (window.supabase) {
+  db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  // Supabase calls made directly inside this callback can deadlock, so defer them.
+  db.auth.onAuthStateChange((_event, session) => setTimeout(() => showSession(session), 0));
+} else {
+  $("signin").hidden = false;
+  setError($("signin-form").querySelector(".error"), "Couldn't load the database connection. Check your network and reload the page.");
+}
+</script>
+</body>
+</html>
