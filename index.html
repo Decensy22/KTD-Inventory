@@ -9,10 +9,10 @@
 :root {
   --page: #2caab0;
   --sheet: #edf4ed;
-  --rule: #4907d1;
-  --ink: #173227;
-  --soft: #4907d1;
-  --out: #4907d1;
+  --rule: #12234c;
+  --ink: #12234c;
+  --soft: #590D94;
+  --out: #921344;
   --display: "Merriweather", "Merriweather", sans-serif;
   --body: "Merriweather", "Helvetica Neue", sans-serif;
 }
@@ -57,7 +57,7 @@ label > input, label > select { margin-top: .3rem; font-weight: 400; }
 
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .5rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--rule); }
 .bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--soft); }
-.layout { display: grid; grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); gap: clamp(2rem, 5vw, 5rem); padding: clamp(1.5rem, 4vw, 3rem); max-width: 90rem; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; margin-inline: auto; padding: clamp(1.5rem, 4vw, 3rem); max-width: 90rem; }
 .side { display: grid; gap: 2rem; align-content: start; }
 .main { display: grid; gap: 3rem; align-content: start; min-width: 0; }
 .head { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1rem; }
@@ -94,6 +94,16 @@ label > input, label > select { margin-top: .3rem; font-weight: 400; }
   .log time { grid-column: 2; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+#picker { max-width: 20rem; }
+#add-form { display: flex; flex-wrap: wrap; align-items: end; }
+#add-form h2, #add-form .error { flex-basis: 100%; }
+#add-form label { flex: 0 1 10rem; }
+#add-form label:first-of-type { flex: 1 1 14rem; }
+.item form { flex-wrap: wrap; }
+.item.low { box-shadow: inset 6px 0 var(--out); }
+.item.low .name, .item.low .qty { color: var(--out); }
+.item small { display: block; font-size: .8rem; font-weight: 400; }
+button.small { padding-inline: .6rem; font-size: .85rem; }
 </style>
 </head>
 <body>
@@ -124,6 +134,7 @@ label > input, label > select { margin-top: .3rem; font-weight: 400; }
         <h2>Add an item</h2>
         <label>Name <input name="name" maxlength="200" autocomplete="off" required></label>
         <label>Starting quantity <input name="qty" type="number" inputmode="numeric" min="0" max="2147483647" step="1" value="0" required></label>
+        <label>Minimum <input name="min" type="number" inputmode="numeric" min="0" max="2147483647" step="1" value="0" required></label>
         <p class="error" role="alert" hidden></p>
         <button class="solid">Add item</button>
       </form>
@@ -190,12 +201,13 @@ async function run(query) {
 async function fetchItems(id) {
   const all = [];
   for (;;) {
-    const page = await run(db.from("items").select("id,name,qty").eq("inventory_id", id)
+    const page = await run(db.from("items").select("id,name,qty,min_qty").eq("inventory_id", id)
       .order("id").range(all.length, all.length + PAGE - 1));
     all.push(...page);
     if (page.length < PAGE) break;
   }
-  return all.sort((a, b) => a.name.localeCompare(b.name));
+  // Items below their minimum come first, then alphabetical.
+  return all.sort((a, b) => (b.qty < b.min_qty) - (a.qty < a.min_qty) || a.name.localeCompare(b.name));
 }
 
 const fetchLog = (id) => run(db.from("movements")
@@ -210,8 +222,34 @@ function itemRow(id) {
   const stockOut = el("button", { textContent: "Out", value: "-1", className: "out" });
   const error = el("p", { className: "error", hidden: true });
   error.setAttribute("role", "alert");
-  const form = el("form", {}, amount, stockIn, stockOut);
-  const node = el("li", { className: "item" }, name, qty, form, error);
+  const minimum = el("button", { type: "button", textContent: "Min", className: "small" });
+  const remove = el("button", { type: "button", textContent: "Delete", className: "small out" });
+  const limit = el("small");
+  let current;
+  const form = el("form", {}, amount, stockIn, stockOut, remove, minimum);
+  const node = el("li", { className: "item" }, el("div", {}, name, limit), qty, form, error);
+
+  const change = async (query) => {
+    setError(error);
+    try {
+      // select() returns the affected rows, so a blocked change isn't silent.
+      const done = await run(query.eq("id", id).select("id"));
+      if (!done.length) throw new Error("Nothing was changed. Reload the page.");
+      await refresh();
+    } catch (err) {
+      setError(error, explain(err));
+    }
+  };
+  minimum.addEventListener("click", () => {
+    const answer = prompt(`Minimum quantity for ${current.name}`, current.min_qty);
+    if (answer === null) return;
+    const value = Number(answer);
+    if (!answer.trim() || !Number.isInteger(value) || value < 0) return setError(error, "Enter a whole number, 0 or more.");
+    change(db.from("items").update({ min_qty: value }));
+  });
+  remove.addEventListener("click", () => {
+    if (confirm(`Delete ${current.name} and its history?`)) change(db.from("items").delete());
+  });
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -232,7 +270,10 @@ function itemRow(id) {
   });
 
   return { node, update(item) {
+    current = item;
     name.textContent = item.name;
+    limit.textContent = item.min_qty ? `Minimum ${count.format(item.min_qty)}${item.qty < item.min_qty ? ", restock" : ""}` : "";
+    node.classList.toggle("low", item.qty < item.min_qty);
     qty.textContent = count.format(item.qty);
     qty.classList.toggle("zero", item.qty === 0);
     amount.setAttribute("aria-label", `Amount for ${item.name}`);
@@ -364,7 +405,7 @@ $("add-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   setError(error);
   try {
-    await run(db.from("items").insert({ inventory_id: inventoryId, name, qty: form.elements.qty.valueAsNumber }));
+    await run(db.from("items").insert({ inventory_id: inventoryId, name, qty: form.elements.qty.valueAsNumber, min_qty: form.elements.min.valueAsNumber }));
     form.reset();
     $("search").value = "";
     $("status").textContent = `${name} added`;
